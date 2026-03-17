@@ -38,6 +38,11 @@ describe("compile", () => {
     expect(result.stats.placeholderCount).toBe(3);
   });
 
+  it("compile 对纯占位符与 mixed-token 顶层字符串保持预期行为", () => {
+    expect(compile("{{value}}").render({ value: { id: 1 } }).value).toEqual({ id: 1 });
+    expect(compile("prefix {{value}} suffix").render({ value: 42 }).value).toBe("prefix 42 suffix");
+  });
+
   it("renderOptions 不能覆盖 compile options", () => {
     const compiled = compile("Hello {{name}}", { format: "double_braces" });
     const result = compiled.render({ name: "Lin" }, { format: "single_braces" } as never);
@@ -48,6 +53,10 @@ describe("compile", () => {
 
   it("compile 非法 compile options 直接抛 FillError", () => {
     expect(() => compile("x", { maxTagDepth: -1 })).toThrow(FillError);
+  });
+
+  it("compile-time invalid options still throw immediately", () => {
+    expect(() => compile("{{name}}", { format: "nope" as never })).toThrow(FillError);
   });
 
   it("fill 非法 cacheKey 直接抛 FillError", () => {
@@ -121,6 +130,56 @@ describe("compile", () => {
     expect(serializeResultMeta(compiledResult)).toEqual(serializeResultMeta(fillResult));
   });
 
+  it("compile render converts outer getter throws into unexpected_error", () => {
+    const input = { title: "Hello {{user.name}}" };
+    const values = {
+      user: {},
+    } as Record<string, unknown>;
+    Object.defineProperty(values.user, "name", {
+      enumerable: true,
+      get() {
+        throw new Error("getter boom");
+      },
+    });
+
+    const result = compile(input).render(values as never);
+
+    expect(result.ok).toBe(false);
+    expect(result.value).toEqual(input);
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0]).toMatchObject({
+      code: "unexpected_error",
+      message: "未预期的运行时错误: getter boom",
+      path: [],
+      severity: "error",
+    });
+  });
+
+  it("compile render 在 onError 为 throw 时将 outer runtime boundary 错误抛为 FillError", () => {
+    const input = { title: "Hello {{user.name}}" };
+    const values = {
+      user: {},
+    } as Record<string, unknown>;
+    Object.defineProperty(values.user, "name", {
+      enumerable: true,
+      get() {
+        throw new Error("getter boom");
+      },
+    });
+
+    const error = getThrownError(() =>
+      compile(input).render(values as never, { onError: "throw" }),
+    );
+
+    expect(error).toBeInstanceOf(FillError);
+    expect(error).toMatchObject({
+      code: "unexpected_error",
+      message: "未预期的运行时错误: getter boom",
+      path: [],
+      severity: "error",
+    });
+  });
+
   it("共享引用但非循环时不记录 circular_reference", () => {
     const shared = { title: "Hello {{name}}" };
     const input = { left: shared, right: shared };
@@ -129,14 +188,29 @@ describe("compile", () => {
     expect(result.issues.some((issue) => issue.code === "circular_reference")).toBe(false);
   });
 
+  it("compile records circular_reference during compile phase", () => {
+    const input: Record<string, unknown> = { title: "Hello {{name}}" };
+    input.self = input;
+
+    const compiled = compile(input);
+
+    expect(compiled.issues).toContainEqual({
+      code: "circular_reference",
+      message: "编译阶段检测到循环引用: self",
+      path: ["self"],
+      severity: "warning",
+    });
+  });
+
   it("对象循环引用在 compile 阶段记录 warning，render 阶段再补运行时 issue", () => {
     const input: Record<string, unknown> = { title: "Hello {{missing}}" };
     input.self = input;
 
     const result = compile(input).render({});
+    const issueCodes = result.issues.map((issue) => issue.code);
 
-    expect(result.issues[0]?.code).toBe("circular_reference");
-    expect(result.issues.at(-1)?.code).toBe("missing_value");
+    expect(issueCodes).toContain("circular_reference");
+    expect(issueCodes).toContain("missing_value");
   });
 
   it("数组自引用时记录 circular_reference warning", () => {
@@ -146,6 +220,20 @@ describe("compile", () => {
     const result = compile(input).render({ name: "Lin" });
 
     expect(result.issues.some((issue) => issue.code === "circular_reference")).toBe(true);
+  });
+
+  it("compile render keeps function execution failures as function_error", () => {
+    const compiled = compile("{{boom}}");
+    const result = compiled.render(
+      {
+        boom: () => {
+          throw new Error("boom");
+        },
+      },
+      { executeFunctions: true },
+    );
+
+    expect(result.issues.some((issue) => issue.code === "function_error")).toBe(true);
   });
 
   it("默认 cacheSize 会缓存字符串模板，cacheSize 为 0 时禁用缓存", () => {
@@ -159,6 +247,98 @@ describe("compile", () => {
   it("不同 compile options 使用不同缓存 key", () => {
     fill("Hello {{name}}", { name: "Lin" });
     fill("Hello {name}", { name: "Lin" }, { format: "single_braces" });
+
+    expect(getCompileStringTemplateCallCountForTest()).toBe(2);
+  });
+
+  it("相同标签集合在不同插入顺序下复用同一个共享缓存 key", () => {
+    const template = "<a>{{name}}</a>";
+
+    expect(
+      fill(
+        template,
+        { name: "Lin" },
+        {
+          tags: {
+            a: "<em>{{children}}</em>",
+            b: "<strong>{{children}}</strong>",
+          },
+        },
+      ).value,
+    ).toBe("<em>Lin</em>");
+    expect(
+      fill(
+        template,
+        { name: "Qin" },
+        {
+          tags: {
+            b: "<strong>{{children}}</strong>",
+            a: "<em>{{children}}</em>",
+          },
+        },
+      ).value,
+    ).toBe("<em>Qin</em>");
+
+    expect(getCompileStringTemplateCallCountForTest()).toBe(1);
+  });
+
+  it("标签模板含 | 与 = 时不会与其他标签组合发生缓存碰撞", () => {
+    const template = "<a>{{name}}</a>";
+
+    expect(
+      fill(
+        template,
+        { name: "Lin" },
+        {
+          tags: {
+            a: "<em>{{children}}</em>|b=<i></i>",
+          },
+        },
+      ).value,
+    ).toBe("<em>Lin</em>|b=<i></i>");
+    expect(
+      fill(
+        template,
+        { name: "Qin" },
+        {
+          tags: {
+            a: "<em>{{children}}</em>",
+            b: "<i></i>",
+          },
+        },
+      ).value,
+    ).toBe("<em>Qin</em>");
+
+    expect(getCompileStringTemplateCallCountForTest()).toBe(2);
+  });
+
+  it("标签名含 | 与 = 时不会与其他标签组合发生缓存碰撞", () => {
+    const template = "<a>{{name}}</a>";
+
+    expect(
+      fill(
+        template,
+        { name: "Lin" },
+        {
+          tags: {
+            a: "<strong>{{children}}</strong>",
+            "b|c=d": "<u></u>",
+          },
+        },
+      ).value,
+    ).toBe("<strong>Lin</strong>");
+    expect(
+      fill(
+        template,
+        { name: "Qin" },
+        {
+          tags: {
+            a: "<strong>{{children}}</strong>|b",
+            c: "d=<u></u>",
+          },
+        },
+      ).value,
+    ).toBe("<strong>Qin</strong>|b");
 
     expect(getCompileStringTemplateCallCountForTest()).toBe(2);
   });
@@ -191,6 +371,39 @@ describe("compile", () => {
     fill("<x>{{name}}</x>", { name: "Qin" }, options);
 
     expect(getCompileStringTemplateCallCountForTest()).toBe(1);
+  });
+
+  it("显式 cacheKey 不会掩盖 string tags 的模板差异", () => {
+    const template = "<x><a>{{name}}</a></x>";
+
+    expect(
+      fill(
+        template,
+        { name: "Lin" },
+        {
+          cacheKey: "tag-v1",
+          tags: {
+            a: "<em>{{children}}</em>",
+            x: ({ children }: { children: string }) => children,
+          },
+        },
+      ).value,
+    ).toBe("<em>Lin</em>");
+    expect(
+      fill(
+        template,
+        { name: "Qin" },
+        {
+          cacheKey: "tag-v1",
+          tags: {
+            a: "<strong>{{children}}</strong>",
+            x: ({ children }: { children: string }) => children,
+          },
+        },
+      ).value,
+    ).toBe("<strong>Qin</strong>");
+
+    expect(getCompileStringTemplateCallCountForTest()).toBe(2);
   });
 
   it("cacheSize 为 1 时淘汰最旧模板", () => {
@@ -229,6 +442,19 @@ describe("compile", () => {
   });
 });
 
+function getThrownError(action: () => unknown): unknown {
+  try {
+    action();
+    throw new Error("Expected action to throw");
+  } catch (error) {
+    if (error instanceof Error && error.message === "Expected action to throw") {
+      throw error;
+    }
+
+    return error;
+  }
+}
+
 function compiledValue<T>(
   compiled: ReturnType<typeof compile<T>>,
   values: Record<string, unknown>,
@@ -238,7 +464,7 @@ function compiledValue<T>(
 
 function serializeResultMeta<T>(result: {
   ok: boolean;
-  issues: Array<{ code: string; path: string[]; severity: string }>;
+  issues: Array<{ code: string; message: string; path: string[]; severity: string }>;
   stats: {
     errorCount: number;
     maxDepth: number;
@@ -253,6 +479,7 @@ function serializeResultMeta<T>(result: {
     ok: result.ok,
     issues: result.issues.map((issue) => ({
       code: issue.code,
+      message: issue.message,
       path: issue.path,
       severity: issue.severity,
     })),

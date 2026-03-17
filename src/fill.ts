@@ -11,7 +11,8 @@ import {
   normalizeRenderOptions,
   splitFillOptions,
 } from "./core/normalize-options.js";
-import { createFillResult, createUnexpectedRuntimeIssue, now } from "./core/stats.js";
+import { executeWithinRuntimeBoundary } from "./core/runtime-boundary.js";
+import { now } from "./core/stats.js";
 import { traverseValue } from "./core/traverse.js";
 import { isPlainObject } from "./utils/is.js";
 import type {
@@ -67,15 +68,10 @@ export function fill<T>(
     normalized.issues,
   );
 
-  try {
-    const value = traverseValue(input, context) as FillOutput<T>;
-    return createFillResult(value, context.issues, context.stats, startedAt);
-  } catch (error) {
-    if (error instanceof FillError) {
-      throw error;
-    }
-
-    context.reportIssue(createUnexpectedRuntimeIssue(error));
-    return createFillResult(input as FillOutput<T>, context.issues, context.stats, startedAt);
-  }
+  return executeWithinRuntimeBoundary(
+    input as FillOutput<T>,
+    context,
+    startedAt,
+    () => traverseValue(input, context) as FillOutput<T>,
+  );
 }

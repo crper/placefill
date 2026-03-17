@@ -4,6 +4,7 @@
 
 import { PLACEHOLDER_PATTERNS } from "./normalize-options.js";
 import { parseTagTemplate, type ParsedTagTemplate } from "./process-tags.js";
+import { createCircularReferenceIssue } from "./runtime-issues.js";
 import { isPlainObject } from "../utils/is.js";
 import type { FillIssue, NormalizedCompileOptions, PlaceholderFormat } from "../types.js";
 
@@ -139,7 +140,7 @@ function compileArrayNode(
   issues: FillIssue[],
 ): CompiledNode {
   if (active.has(input)) {
-    issues.push(createCircularIssue(path));
+    issues.push(createCircularReferenceIssue(path, { phase: "compile" }));
     return { kind: "value", path: [...path], value: input };
   }
 
@@ -166,7 +167,7 @@ function compileObjectNode(
   issues: FillIssue[],
 ): CompiledNode {
   if (active.has(input)) {
-    issues.push(createCircularIssue(path));
+    issues.push(createCircularReferenceIssue(path, { phase: "compile" }));
     return { kind: "value", path: [...path], value: input };
   }
 
@@ -184,15 +185,6 @@ function compileObjectNode(
   } finally {
     active.delete(input);
   }
-}
-
-function createCircularIssue(path: string[]): FillIssue {
-  return {
-    code: "circular_reference",
-    message: `编译阶段检测到循环引用: ${path.join(".") || "<root>"}`,
-    path: [...path],
-    severity: "warning",
-  };
 }
 
 function compilePlaceholderTokens(

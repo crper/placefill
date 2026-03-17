@@ -61,7 +61,8 @@ export function getTemplateCacheKey(
     template,
     options.format,
     options.maxTagDepth,
-    options.cacheKey ?? stableTagKey(options),
+    options.cacheKey ?? null,
+    stableTagKey(options),
   ]);
 }
 
@@ -88,7 +89,9 @@ function stableTagKey(options: NormalizedCompileOptions): string {
     .sort()
     .map((name) => {
       const template = options.tags[name];
-      return typeof template === "string" ? `${name}=${template}` : `${name}=[fn]`;
+      return typeof template === "string"
+        ? `s${name.length}:${name}${template.length}:${template}`
+        : `f${name.length}:${name}`;
     })
-    .join("|");
+    .join("");
 }

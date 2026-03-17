@@ -7,7 +7,8 @@ import { compileTemplateNode } from "./core/compile-template.js";
 import { createRuntimeContext } from "./core/create-runtime-context.js";
 import { normalizeCompileOptions, normalizeRenderOptions } from "./core/normalize-options.js";
 import { renderCompiled } from "./core/render-compiled.js";
-import { createFillResult, createUnexpectedRuntimeIssue, now } from "./core/stats.js";
+import { executeWithinRuntimeBoundary } from "./core/runtime-boundary.js";
+import { now } from "./core/stats.js";
 import { isPlainObject } from "./utils/is.js";
 import type {
   CompileOptions,
@@ -47,17 +48,12 @@ export function compileWithNormalizedOptions<T>(
         ...normalizedRender.issues,
       ]);
 
-      try {
-        const value = renderCompiled(compiled.root, context) as FillOutput<T>;
-        return createFillResult(value, context.issues, context.stats, startedAt);
-      } catch (error) {
-        if (error instanceof FillError) {
-          throw error;
-        }
-
-        context.reportIssue(createUnexpectedRuntimeIssue(error));
-        return createFillResult(input as FillOutput<T>, context.issues, context.stats, startedAt);
-      }
+      return executeWithinRuntimeBoundary(
+        input as FillOutput<T>,
+        context,
+        startedAt,
+        () => renderCompiled(compiled.root, context) as FillOutput<T>,
+      );
     },
   };
 }

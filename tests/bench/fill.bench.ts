@@ -79,9 +79,17 @@ function registerMicroBench(scenario: MicroBenchScenario, onValue: (value: unkno
       );
 
       bench(
-        "micro.compile.render",
+        "micro.render.warm",
         () => {
           onValue(compiled.render(scenario.values, prepared.renderOptions).value);
+        },
+        MICRO_BENCH_OPTIONS,
+      );
+
+      bench(
+        "micro.compile.only",
+        () => {
+          onValue(compile(scenario.template, prepared.compileOptions));
         },
         MICRO_BENCH_OPTIONS,
       );
@@ -92,17 +100,25 @@ function registerMicroBench(scenario: MicroBenchScenario, onValue: (value: unkno
     const compiled = compile(scenario.template, prepared.compileOptions);
 
     bench(
-      "micro.fill",
+      "micro.fill.no-cache",
       () => {
-        onValue(fill(scenario.template, scenario.values, scenario.options).value);
+        onValue(fill(scenario.template, scenario.values, prepared.noCacheFillOptions).value);
       },
       MICRO_BENCH_OPTIONS,
     );
 
     bench(
-      "micro.compile.render",
+      "micro.render.warm",
       () => {
         onValue(compiled.render(scenario.values, prepared.renderOptions).value);
+      },
+      MICRO_BENCH_OPTIONS,
+    );
+
+    bench(
+      "micro.compile.only",
+      () => {
+        onValue(compile(scenario.template, prepared.compileOptions));
       },
       MICRO_BENCH_OPTIONS,
     );
@@ -120,20 +136,30 @@ function registerOneShotBench(
     }));
     const fillNext = createRoundRobin(variants);
     const compileNext = createRoundRobin(variants);
+    const compileAndRenderNext = createRoundRobin(variants);
 
     bench(
-      "one-shot.fill",
-      createResetOnceRunner(() => {
+      "one-shot.fill.no-cache",
+      () => {
         const variant = fillNext();
-        onValue(fill(variant.template, variant.values, variant.options).value);
-      }),
+        onValue(fill(variant.template, variant.values, variant.prepared.noCacheFillOptions).value);
+      },
+      REALISTIC_BENCH_OPTIONS,
+    );
+
+    bench(
+      "one-shot.compile.only",
+      () => {
+        const variant = compileNext();
+        onValue(compile(variant.template, variant.prepared.compileOptions));
+      },
       REALISTIC_BENCH_OPTIONS,
     );
 
     bench(
       "one-shot.compile+render",
       () => {
-        const variant = compileNext();
+        const variant = compileAndRenderNext();
         const compiled = compile(variant.template, variant.prepared.compileOptions);
         onValue(compiled.render(variant.values, variant.prepared.renderOptions).value);
       },
@@ -174,10 +200,18 @@ function registerRepeatBench(
       );
 
       bench(
-        "repeat.compile.render",
+        "repeat.render.warm",
         () => {
           const valueCase = renderNext();
           onValue(compiled.render(valueCase.values, prepared.renderOptions).value);
+        },
+        REALISTIC_BENCH_OPTIONS,
+      );
+
+      bench(
+        "repeat.compile.only",
+        () => {
+          onValue(compile(scenario.template, prepared.compileOptions));
         },
         REALISTIC_BENCH_OPTIONS,
       );
@@ -186,19 +220,27 @@ function registerRepeatBench(
     }
 
     bench(
-      "repeat.fill",
+      "repeat.fill.no-cache",
       () => {
         const valueCase = fillNext();
-        onValue(fill(scenario.template, valueCase.values, scenario.options).value);
+        onValue(fill(scenario.template, valueCase.values, prepared.noCacheFillOptions).value);
       },
       REALISTIC_BENCH_OPTIONS,
     );
 
     bench(
-      "repeat.compile.render",
+      "repeat.render.warm",
       () => {
         const valueCase = renderNext();
         onValue(compiled.render(valueCase.values, prepared.renderOptions).value);
+      },
+      REALISTIC_BENCH_OPTIONS,
+    );
+
+    bench(
+      "repeat.compile.only",
+      () => {
+        onValue(compile(scenario.template, prepared.compileOptions));
       },
       REALISTIC_BENCH_OPTIONS,
     );

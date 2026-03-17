@@ -23,15 +23,6 @@ export function now(): number {
   return hasPerformanceNow ? performance.now() : Date.now();
 }
 
-export function createUnexpectedRuntimeIssue(error: unknown): FillIssue {
-  return {
-    code: "unexpected_error",
-    message: `未预期的运行时错误: ${error instanceof Error ? error.message : String(error)}`,
-    path: [],
-    severity: "error",
-  };
-}
-
 export function finalizeStats(stats: FillStats, startedAt: number): FillStats {
   return {
     ...stats,

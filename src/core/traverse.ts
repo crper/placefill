@@ -2,17 +2,13 @@
  * @fileoverview 深度遍历引擎
  */
 
+import { createCircularReferenceIssue, createMaxDepthExceededIssue } from "./runtime-issues.js";
 import { replaceString } from "./replace-string.js";
 import { isPlainObject, isString } from "../utils/is.js";
 import type { FillRuntimeContext } from "../types.js";
 
 function reportCircularReference(context: FillRuntimeContext, path: string[]): void {
-  context.reportIssue({
-    code: "circular_reference",
-    message: `检测到循环引用: ${path.join(".") || "<root>"}`,
-    path: [...path],
-    severity: "error",
-  });
+  context.reportIssue(createCircularReferenceIssue(path));
 }
 
 export function traverseValue<T>(
@@ -25,12 +21,7 @@ export function traverseValue<T>(
 
   const maxDepth = context.options.maxDepth;
   if (depth > maxDepth) {
-    context.reportIssue({
-      code: "max_depth_exceeded",
-      message: `递归深度超过限制: ${maxDepth}`,
-      path: [...path],
-      severity: "error",
-    });
+    context.reportIssue(createMaxDepthExceededIssue(maxDepth, path));
     return input;
   }
 
