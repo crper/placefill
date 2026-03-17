@@ -1,6 +1,6 @@
 {
   "name": "placefill",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Lightweight placeholder filling for strings, objects, and arrays.",
   "keywords": [
     "browser",
